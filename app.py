@@ -4,23 +4,39 @@ from bs4 import BeautifulSoup
 from sentence_transformers import SentenceTransformer, util
 import numpy as np
 from urllib.parse import quote
+from langdetect import detect
 
 # Configuration
-st.title("Recherche de Hadiths Similaires")
-st.write("Entrez un hadith ou une requête pour trouver des hadiths similaires sur le web.")
+st.title("Recherche Multilingue de Hadiths Similaires")
+st.write("Entrez un hadith ou une requête (en arabe, français, anglais, etc.) pour trouver des hadiths similaires sur le web.")
 
-# Modèle pour les embeddings sémantiques
+# Modèle pour les embeddings sémantiques (multilingue)
 @st.cache_resource
 def load_model():
-    return SentenceTransformer('all-MiniLM-L6-v2')
+    return SentenceTransformer('paraphrase-multilingual-mpnet-base-v2')
 
 model = load_model()
 
+# Fonction pour détecter la langue
+def detect_language(text):
+    try:
+        return detect(text)
+    except:
+        return "en"  # Par défaut, anglais
+
 # Fonction pour faire une recherche Google personnalisée
 def search_web(query, num_results=10):
-    search_url = f"https://www.google.com/search?q={quote(query)}"
+    # Adapter la recherche selon la langue détectée
+    lang = detect_language(query)
+    if lang == "ar":
+        search_query = f"{quote(query)} hadith site:sunnah.com | site:hadith.com | site:islamweb.net"
+    else:
+        search_query = f"{quote(query)} hadith site:sunnah.com | site:hadithapi.pages.dev | site:hadith.com"
+    
+    search_url = f"https://www.google.com/search?q={search_query}"
     headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36"
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36",
+        "Accept-Language": f"{lang},en;q=0.9"
     }
     try:
         response = requests.get(search_url, headers=headers)
@@ -47,20 +63,23 @@ def extract_hadith_text(url):
         response = requests.get(url, timeout=10)
         response.raise_for_status()
         soup = BeautifulSoup(response.text, 'html.parser')
-        # Extraction simple du texte (à personnaliser selon les sites)
-        text = ' '.join(p.text for p in soup.find_all('p'))
+        # Extraction améliorée pour gérer les contenus en arabe
+        text_elements = soup.find_all(['p', 'div', 'span'], class_=['hadithText', 'text', 'arabic'])
+        text = ' '.join(element.get_text(strip=True) for element in text_elements if element.get_text(strip=True))
+        if not text:
+            text = ' '.join(p.get_text(strip=True) for p in soup.find_all('p'))
         return text
     except Exception as e:
         st.warning(f"Impossible d'extraire le texte de {url}: {e}")
         return ""
 
 # Interface utilisateur
-query = st.text_area("Entrez votre requête ou texte de hadith", height=100)
+query = st.text_area("Entrez votre requête ou texte de hadith (arabe, français, anglais, etc.)", height=100)
 if st.button("Rechercher"):
     if query.strip():
         with st.spinner("Recherche en cours..."):
             # Recherche sur le web
-            results = search_web(query + " hadith site:sunnah.com | site:hadithapi.pages.dev")
+            results = search_web(query)
             
             # Extraction et encodage des textes
             hadiths = []
@@ -74,7 +93,7 @@ if st.button("Rechercher"):
                     })
             
             if not hadiths:
-                st.warning("Aucun hadith trouvé. Essayez une autre requête.")
+                st.warning("Aucun hadith trouvé. Essayez une autre requête ou vérifiez votre connexion.")
             else:
                 # Encoder la requête et les hadiths
                 query_embedding = model.encode(query, convert_to_tensor=True)
